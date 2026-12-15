@@ -38,3 +38,9 @@ OpenRouter API yordamida savollarga javob beradigan Python Telegram bot.
 
 Har qanday matnli xabar OpenRouter orqali qayta ishlanadi. Rasm yaratish uchun
 masalan `Mushuk rasmini yaratib ber` deb yozing.
+
+## Telegram proxy xatolari
+
+Telegram `503` yoki vaqtinchalik tarmoq xatosi bersa, bot `Typing...` holatini
+o'tkazib yuboradi va muhim javoblarni uch marta qayta urinib yuboradi.
+Telegram ulanish timeoutlari 15 sekundga sozlangan.

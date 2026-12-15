@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import re
@@ -10,6 +11,7 @@ from dotenv import load_dotenv
 from openai import AsyncOpenAI, OpenAIError
 from telegram import Update
 from telegram.constants import ChatAction
+from telegram.error import NetworkError, RetryAfter
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -93,6 +95,41 @@ client: AsyncOpenAI | None = None
 conversation_history = defaultdict(
     lambda: deque(maxlen=MAX_HISTORY_MESSAGES)
 )
+
+
+async def safe_action(chat, action: ChatAction) -> None:
+    try:
+        await chat.send_action(action)
+    except (NetworkError, RetryAfter) as error:
+        logger.warning("Chat action skipped: %s", error)
+
+
+async def safe_typing(chat) -> None:
+    await safe_action(chat, ChatAction.TYPING)
+
+
+async def send_with_retry(coro_factory, retries: int = 3) -> bool:
+    for attempt in range(1, retries + 1):
+        try:
+            await coro_factory()
+            return True
+        except RetryAfter as error:
+            await asyncio.sleep(error.retry_after)
+        except NetworkError as error:
+            if attempt == retries:
+                logger.exception(
+                    "Telegram network request failed after %s attempts",
+                    retries,
+                )
+                return False
+            logger.warning(
+                "Telegram network request failed, retry %s/%s: %s",
+                attempt,
+                retries,
+                error,
+            )
+            await asyncio.sleep(attempt)
+    return False
 
 
 def normalize_question(text: str) -> str:
@@ -235,10 +272,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if update.effective_user is None or update.effective_message is None:
         return
 
-    await update.effective_message.reply_text(
-        "Salom! Sizga qanday yordam bera olaman? "
-        "Agar boshqa savolingiz bo'lsa @Alisher2133 profiliga "
-        "murojaat qilishingiz mumkin."
+    await send_with_retry(
+        lambda: update.effective_message.reply_text(
+            "Salom! Sizga qanday yordam bera olaman? "
+            "Agar boshqa savolingiz bo'lsa @Alisher2133 profiliga "
+            "murojaat qilishingiz mumkin."
+        )
     )
 
 
@@ -247,7 +286,11 @@ async def clear(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     conversation_history.pop(update.effective_chat.id, None)
-    await update.effective_message.reply_text("Suhbat tarixi tozalandi.")
+    await send_with_retry(
+        lambda: update.effective_message.reply_text(
+            "Suhbat tarixi tozalandi."
+        )
+    )
 
 
 async def answer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -263,7 +306,10 @@ async def answer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
     image_prompt = extract_image_prompt(user_message)
     if image_prompt is not None:
-        await update.effective_chat.send_action(ChatAction.UPLOAD_PHOTO)
+        await safe_action(
+            update.effective_chat,
+            ChatAction.UPLOAD_PHOTO,
+        )
         try:
             if client is None:
                 raise RuntimeError("OpenRouter klienti ishga tushirilmagan")
@@ -277,33 +323,42 @@ async def answer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             if image_reference is None:
                 raise RuntimeError("OpenRouter rasm URLini qaytarmadi")
             image_bytes = await image_reference_to_bytes(image_reference)
-            await update.effective_message.reply_photo(
-                photo=BytesIO(image_bytes),
-                caption="Rasm tayyor!",
+            await send_with_retry(
+                lambda: update.effective_message.reply_photo(
+                    photo=BytesIO(image_bytes),
+                    caption="Rasm tayyor!",
+                )
             )
         except (OpenAIError, httpx.HTTPError, RuntimeError, ValueError):
             logger.exception("Rasm yaratishda xatolik")
-            await update.effective_message.reply_text(
-                "Kechirasiz, hozir rasm yaratib bo'lmadi. "
-                "OpenRouter hisobida rasm yaratish uchun kredit borligini "
-                "tekshiring yoki birozdan so'ng qayta urinib ko'ring."
+            await send_with_retry(
+                lambda: update.effective_message.reply_text(
+                    "Kechirasiz, hozir rasm yaratib bo'lmadi. "
+                    "OpenRouter hisobida rasm yaratish uchun kredit borligini "
+                    "tekshiring yoki birozdan so'ng qayta urinib ko'ring."
+                )
             )
         return
 
     direct_answer = get_direct_answer(user_message)
     if direct_answer is not None:
-        await update.effective_message.reply_text(direct_answer)
+        await send_with_retry(
+            lambda: update.effective_message.reply_text(direct_answer)
+        )
         return
 
     if re.search(r"(?i)\b(ob[- ]havo|havo|weather)\b", user_message):
         location = extract_weather_location(user_message)
         if not location:
-            await update.effective_message.reply_text(
-                "Qaysi shahar yoki hudud uchun ob-havo ma'lumotini xohlaysiz?"
+            await send_with_retry(
+                lambda: update.effective_message.reply_text(
+                    "Qaysi shahar yoki hudud uchun ob-havo ma'lumotini "
+                    "xohlaysiz?"
+                )
             )
             return
 
-        await update.effective_chat.send_action(ChatAction.TYPING)
+        await safe_typing(update.effective_chat)
         try:
             weather_text = await get_current_weather(location)
         except httpx.HTTPError:
@@ -312,12 +367,14 @@ async def answer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                 "Kechirasiz, hozir ob-havo ma'lumotini olib bo'lmadi. "
                 "Birozdan so'ng qayta urinib ko'ring."
             )
-        await update.effective_message.reply_text(weather_text)
+        await send_with_retry(
+            lambda: update.effective_message.reply_text(weather_text)
+        )
         return
     history = conversation_history[chat_id]
     history.append({"role": "user", "content": user_message})
 
-    await update.effective_chat.send_action(ChatAction.TYPING)
+    await safe_typing(update.effective_chat)
 
     try:
         if client is None:
@@ -338,9 +395,11 @@ async def answer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     except OpenAIError:
         logger.exception("OpenRouter javob yaratishda xatolik")
         history.pop()
-        await update.effective_message.reply_text(
-            "Kechirasiz, hozir javob bera olmadim. "
-            "Birozdan so'ng qayta urinib ko'ring."
+        await send_with_retry(
+            lambda: update.effective_message.reply_text(
+                "Kechirasiz, hozir javob bera olmadim. "
+                "Birozdan so'ng qayta urinib ko'ring."
+            )
         )
         return
 
@@ -351,14 +410,18 @@ async def answer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     )
     if not answer_text:
         history.pop()
-        await update.effective_message.reply_text(
-            "Kechirasiz, javob bo'sh qaytdi. Savolingizni boshqa so'zlar bilan "
-            "qayta yozib ko'ring."
+        await send_with_retry(
+            lambda: update.effective_message.reply_text(
+                "Kechirasiz, javob bo'sh qaytdi. Savolingizni boshqa "
+                "so'zlar bilan qayta yozib ko'ring."
+            )
         )
         return
 
     history.append({"role": "assistant", "content": answer_text})
-    await update.effective_message.reply_text(answer_text)
+    await send_with_retry(
+        lambda: update.effective_message.reply_text(answer_text)
+    )
 
 
 def main() -> None:
@@ -371,7 +434,19 @@ def main() -> None:
         timeout=20.0,
     )
 
-    application = Application.builder().token(TELEGRAM_BOT_TOKEN).build()
+    application = (
+        Application.builder()
+        .token(TELEGRAM_BOT_TOKEN)
+        .connect_timeout(15.0)
+        .read_timeout(15.0)
+        .write_timeout(15.0)
+        .pool_timeout(15.0)
+        .get_updates_connect_timeout(15.0)
+        .get_updates_read_timeout(15.0)
+        .get_updates_write_timeout(15.0)
+        .get_updates_pool_timeout(15.0)
+        .build()
+    )
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("clear", clear))
     application.add_handler(
