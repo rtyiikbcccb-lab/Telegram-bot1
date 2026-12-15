@@ -43,4 +43,6 @@ masalan `Mushuk rasmini yaratib ber` deb yozing.
 
 Telegram `503` yoki vaqtinchalik tarmoq xatosi bersa, bot `Typing...` holatini
 o'tkazib yuboradi va muhim javoblarni uch marta qayta urinib yuboradi.
-Telegram ulanish timeoutlari 15 sekundga sozlangan.
+Telegram ulanish timeoutlari 15 sekundga sozlangan. Ishga tushishda
+`bootstrap_retries=-1` tufayli proxy `503` vaqtincha bo'lsa, bot to'xtamasdan
+Telegram bilan qayta ulanishga urinadi.
