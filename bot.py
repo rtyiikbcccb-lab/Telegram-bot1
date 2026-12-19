@@ -108,11 +108,10 @@ async def safe_typing(chat) -> None:
     await safe_action(chat, ChatAction.TYPING)
 
 
-async def send_with_retry(coro_factory, retries: int = 3) -> bool:
+async def send_with_retry(coro_factory, retries: int = 3):
     for attempt in range(1, retries + 1):
         try:
-            await coro_factory()
-            return True
+            return await coro_factory()
         except RetryAfter as error:
             await asyncio.sleep(error.retry_after)
         except NetworkError as error:
@@ -130,6 +129,16 @@ async def send_with_retry(coro_factory, retries: int = 3) -> bool:
             )
             await asyncio.sleep(attempt)
     return False
+
+
+async def finish_status_reply(status_message, text, parse_mode=None) -> None:
+    if not status_message or isinstance(status_message, bool):
+        return
+
+    try:
+        await status_message.edit_text(text, parse_mode=parse_mode)
+    except Exception as error:
+        logger.warning("Status xabarini tahrirlab bo'lmadi: %s", error)
 
 
 def normalize_question(text: str) -> str:
@@ -419,9 +428,17 @@ async def answer(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         return
 
     history.append({"role": "assistant", "content": answer_text})
-    await send_with_retry(
-        lambda: update.effective_message.reply_text(answer_text)
+    status_message = await send_with_retry(
+        lambda: update.effective_message.reply_text(
+            "Javob tayyorlanmoqda..."
+        )
     )
+    if status_message and not isinstance(status_message, bool):
+        await finish_status_reply(status_message, answer_text)
+    else:
+        await send_with_retry(
+            lambda: update.effective_message.reply_text(answer_text)
+        )
 
 
 def main() -> None:
