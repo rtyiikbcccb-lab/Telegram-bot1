@@ -26,6 +26,10 @@ OpenRouter API yordamida savollarga javob beradigan Python Telegram bot.
    python bot.py
    ```
 
+   Render Web Service sifatida deploy qilinsa, bot `PORT` muhit
+   o'zgaruvchisidagi portda health endpoint ochadi. Lokal ishga
+   tushirishda standart port `10000` ishlatiladi.
+
 ## API kalitlarini olish
 
 - Telegram bot tokeni: Telegramdagi `@BotFather` orqali bot yarating.

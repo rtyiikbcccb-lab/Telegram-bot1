@@ -2,8 +2,10 @@ import asyncio
 import logging
 import os
 import re
+import threading
 from base64 import b64decode
 from collections import defaultdict, deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 
 import httpx
@@ -50,6 +52,25 @@ logging.basicConfig(
     level=logging.INFO,
 )
 logger = logging.getLogger(__name__)
+
+
+class HealthHandler(BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.end_headers()
+        self.wfile.write(b"Bot ishlayapti!")
+
+    def log_message(self, format: str, *args: object) -> None:
+        return
+
+
+def run_health_server() -> None:
+    port = int(os.environ.get("PORT", "10000"))
+    server = ThreadingHTTPServer(("0.0.0.0", port), HealthHandler)
+    logger.info("Health server %s portda ishga tushdi", port)
+    server.serve_forever()
+
 
 WEATHER_CODES = {
     0: "ochiq osmon",
@@ -470,6 +491,7 @@ def main() -> None:
         MessageHandler(filters.TEXT & ~filters.COMMAND, answer)
     )
 
+    threading.Thread(target=run_health_server, daemon=True).start()
     logger.info("Telegram bot ishga tushmoqda...")
     application.run_polling(
         allowed_updates=Update.ALL_TYPES,
